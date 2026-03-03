@@ -1,0 +1,5 @@
+__pycache__/
+*_results.json
+evaluation_report.json
+lexical_recall_report.json
+semantic_recall_report.json
