@@ -94,9 +94,13 @@ def extract_flat(result: dict) -> dict:
     for name, extractor in ALL_METRICS:
         try:
             pre, post = extractor(result)
-            flat[name] = {'pre': pre, 'post': post}
+            flat[name] = {
+                'pre': round(pre * 100, 2),
+                'post': round(post * 100, 2),
+                'deviation': round((post - pre) * 100, 2),
+            }
         except (KeyError, TypeError):
-            flat[name] = {'pre': 0.0, 'post': 0.0}
+            flat[name] = {'pre': 0.0, 'post': 0.0, 'deviation': 0.0}
     return flat
 
 
@@ -134,14 +138,17 @@ def main():
     file_stems = [Path(r['file']).stem for r in all_results]
 
     col_w = 10
-    total_w = 30 + (2 * col_w + 2) * n
+    total_w = 30 + (3 * col_w + 3) * n
     print(f"\n{'=' * total_w}")
 
     header = f"  {'Metric':<28}"
     for stem in file_stems:
-        header += f" {stem + ' Pre':>{col_w}} {stem + ' Post':>{col_w}}"
+        header += f" {stem + ' Pre':>{col_w}} {stem + ' Post':>{col_w}} {stem + ' Dev':>{col_w}}"
     print(header)
     print(f"  {'─' * (total_w - 2)}")
+
+    def fmt_pct(val):
+        return f"{val * 100:.2f}%"
 
     for group_name, metrics in METRIC_GROUPS:
         print(f"  {group_name}")
@@ -152,7 +159,9 @@ def main():
                     pre, post = extractor(r)
                 except (KeyError, TypeError):
                     pre, post = 0.0, 0.0
-                row += f" {pre:>{col_w}.4f} {post:>{col_w}.4f}"
+                dev = post - pre
+                sign = '+' if dev >= 0 else ''
+                row += f" {fmt_pct(pre):>{col_w}} {fmt_pct(post):>{col_w}} {sign + fmt_pct(dev):>{col_w}}"
             print(row)
 
     print(f"  {'─' * (total_w - 2)}")
@@ -176,9 +185,9 @@ def main():
         avg_pre = sum(vals_pre) / n
         avg_post = sum(vals_post) / n
         averages[name] = {
-            'avg_pre': round(avg_pre, 4),
-            'avg_post': round(avg_post, 4),
-            'avg_delta': round(avg_post - avg_pre, 4),
+            'avg_pre': round(avg_pre, 2),
+            'avg_post': round(avg_post, 2),
+            'avg_deviation': round(avg_post - avg_pre, 2),
         }
 
     report = {
