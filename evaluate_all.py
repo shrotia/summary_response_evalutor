@@ -2,8 +2,8 @@
 """
 Batch Summary Content Recall Evaluator
 ========================================
-Discovers all input JSON files in a folder, computes ALL 18 metrics for each,
-and prints a clean per-file scorecard with pre & post values.
+Discovers all input JSON files in a folder, runs evaluation for each,
+and prints a per-file scorecard with: BERTScore F1, Jaccard Similarity, ROUGE-1 Recall.
 
 Usage:
   python evaluate_all.py [folder_path]   # defaults to current directory
@@ -16,7 +16,19 @@ from datetime import datetime
 from pathlib import Path
 from contextlib import redirect_stdout
 
+import numpy as np
 from evaluate import evaluate
+
+
+def _json_default(obj):
+    """Convert numpy types to native Python for JSON serialization."""
+    if isinstance(obj, (np.floating, np.float32, np.float64)):
+        return float(obj)
+    if isinstance(obj, (np.integer, np.int32, np.int64)):
+        return int(obj)
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    raise TypeError(f'Object of type {type(obj).__name__} is not JSON serializable')
 
 REQUIRED_FIELDS = {'prompt', 'summary', 'pre_prompt_response_chatgpt', 'post_prompt_response_chatgpt'}
 SKIP_SUFFIXES = ('_results.json', '_extended_results.json')
@@ -31,7 +43,7 @@ def discover_inputs(folder: Path) -> list[Path]:
         if f.name in SKIP_NAMES or any(f.name.endswith(s) for s in SKIP_SUFFIXES):
             continue
         try:
-            data = json.loads(f.read_text())
+            data = json.loads(f.read_text(encoding='utf-8'))
             if REQUIRED_FIELDS.issubset(data.keys()):
                 inputs.append(f)
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -40,7 +52,7 @@ def discover_inputs(folder: Path) -> list[Path]:
 
 
 def evaluate_single(path: Path) -> dict:
-    """Run all 18 metrics silently and return results."""
+    """Run evaluation silently and return results (full metrics computed; only 3 reported)."""
     f = io.StringIO()
     with redirect_stdout(f):
         results = evaluate(str(path))
@@ -48,45 +60,15 @@ def evaluate_single(path: Path) -> dict:
     return results
 
 
-# ── Score extraction definitions ────────────────────────────────────────────
+# ── Score extraction definitions (output only these 3 metrics) ───────────────
 
-LEXICAL_METRICS = [
-    ('ROUGE-1 Recall',      lambda r: (r['lexical_recall_rate']['ROUGE-1']['pre']['recall'],     r['lexical_recall_rate']['ROUGE-1']['post']['recall'])),
-    ('ROUGE-2 Recall',      lambda r: (r['lexical_recall_rate']['ROUGE-2']['pre']['recall'],     r['lexical_recall_rate']['ROUGE-2']['post']['recall'])),
-    ('ROUGE-L Recall',      lambda r: (r['lexical_recall_rate']['ROUGE-L']['pre']['recall'],     r['lexical_recall_rate']['ROUGE-L']['post']['recall'])),
-    ('Jaccard Similarity',  lambda r: (r['lexical_recall_rate']['jaccard_similarity']['pre'],     r['lexical_recall_rate']['jaccard_similarity']['post'])),
-    ('Overlap Coefficient', lambda r: (r['lexical_recall_rate']['overlap_coefficient']['pre'],    r['lexical_recall_rate']['overlap_coefficient']['post'])),
-    ('Token Recall',        lambda r: (r['lexical_recall_rate']['token_recall']['pre'],           r['lexical_recall_rate']['token_recall']['post'])),
-]
-
-ADVANCED_LEXICAL_METRICS = [
-    ('METEOR',              lambda r: (r['advanced_lexical_metrics']['meteor']['pre'],                r['advanced_lexical_metrics']['meteor']['post'])),
-    ('Entity Recall',       lambda r: (r['advanced_lexical_metrics']['named_entity_overlap']['pre']['entity_recall'], r['advanced_lexical_metrics']['named_entity_overlap']['post']['entity_recall'])),
-    ('3-gram Recall',       lambda r: (r['advanced_lexical_metrics']['ngram_coverage']['pre']['3gram_recall'], r['advanced_lexical_metrics']['ngram_coverage']['post']['3gram_recall'])),
-    ('4-gram Recall',       lambda r: (r['advanced_lexical_metrics']['ngram_coverage']['pre']['4gram_recall'], r['advanced_lexical_metrics']['ngram_coverage']['post']['4gram_recall'])),
-]
-
-SEMANTIC_METRICS = [
-    ('BERTScore Recall',    lambda r: (r['semantic_recall_rate']['bert_score']['pre']['recall'],  r['semantic_recall_rate']['bert_score']['post']['recall'])),
+ALL_METRICS = [
     ('BERTScore F1',        lambda r: (r['semantic_recall_rate']['bert_score']['pre']['f1'],      r['semantic_recall_rate']['bert_score']['post']['f1'])),
-    ('Cosine (Average)',    lambda r: (r['semantic_recall_rate']['multiple_embeddings']['pre'].get('average', 0), r['semantic_recall_rate']['multiple_embeddings']['post'].get('average', 0))),
-    ('Cross-Encoder',       lambda r: (r['semantic_recall_rate']['cross_encoder']['pre'],         r['semantic_recall_rate']['cross_encoder']['post'])),
+    ('Jaccard Similarity',  lambda r: (r['lexical_recall_rate']['jaccard_similarity']['pre'],     r['lexical_recall_rate']['jaccard_similarity']['post'])),
+    ('ROUGE-1 Recall',      lambda r: (r['lexical_recall_rate']['ROUGE-1']['pre']['recall'],       r['lexical_recall_rate']['ROUGE-1']['post']['recall'])),
 ]
 
-SPECIALIZED_METRICS = [
-    ('Position-Weighted',   lambda r: (r['specialized_analysis']['position_weighted']['pre']['position_weighted_recall'], r['specialized_analysis']['position_weighted']['post']['position_weighted_recall'])),
-    ('Keyword Recall',      lambda r: (r['specialized_analysis']['keyword_recall']['pre']['keyword_recall'], r['specialized_analysis']['keyword_recall']['post']['keyword_recall'])),
-    ('Faithfulness',        lambda r: (r['specialized_analysis']['faithfulness']['pre']['faithfulness_score'], r['specialized_analysis']['faithfulness']['post']['faithfulness_score'])),
-]
-
-METRIC_GROUPS = [
-    ('LEXICAL (Exact Word Overlap)',            LEXICAL_METRICS),
-    ('ADVANCED LEXICAL (Synonym & Entity Aware)', ADVANCED_LEXICAL_METRICS),
-    ('SEMANTIC (Meaning Overlap)',              SEMANTIC_METRICS),
-    ('SPECIALIZED ANALYSIS',                    SPECIALIZED_METRICS),
-]
-
-ALL_METRICS = LEXICAL_METRICS + ADVANCED_LEXICAL_METRICS + SEMANTIC_METRICS + SPECIALIZED_METRICS
+METRIC_GROUPS = [('Summary metrics', ALL_METRICS)]
 
 
 def extract_flat(result: dict) -> dict:
@@ -105,12 +87,12 @@ def extract_flat(result: dict) -> dict:
 
 
 def save_json(path: Path, data: dict):
-    with open(path, 'w') as f:
-        json.dump(data, f, indent=2)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2, default=_json_default)
 
 
 def main():
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('.')
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent
     timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
     inputs = discover_inputs(folder)
@@ -120,7 +102,7 @@ def main():
         sys.exit(1)
 
     print(f"\n{'=' * 52}")
-    print(f"  CONTENT RECALL EVALUATION ({len(ALL_METRICS)} Metrics)")
+    print(f"  CONTENT RECALL EVALUATION (BERTScore F1, Jaccard, ROUGE-1)")
     print(f"  Executed: {timestamp}")
     print(f"  Files:    {len(inputs)} input(s)")
     print(f"{'=' * 52}")
