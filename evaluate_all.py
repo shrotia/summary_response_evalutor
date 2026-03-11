@@ -16,7 +16,19 @@ from datetime import datetime
 from pathlib import Path
 from contextlib import redirect_stdout
 
+import numpy as np
 from evaluate import evaluate
+
+
+def _json_default(obj):
+    """Convert numpy types to native Python for JSON serialization."""
+    if isinstance(obj, (np.floating, np.float32, np.float64)):
+        return float(obj)
+    if isinstance(obj, (np.integer, np.int32, np.int64)):
+        return int(obj)
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    raise TypeError(f'Object of type {type(obj).__name__} is not JSON serializable')
 
 REQUIRED_FIELDS = {'prompt', 'summary', 'pre_prompt_response_chatgpt', 'post_prompt_response_chatgpt'}
 SKIP_SUFFIXES = ('_results.json', '_extended_results.json')
@@ -31,7 +43,7 @@ def discover_inputs(folder: Path) -> list[Path]:
         if f.name in SKIP_NAMES or any(f.name.endswith(s) for s in SKIP_SUFFIXES):
             continue
         try:
-            data = json.loads(f.read_text())
+            data = json.loads(f.read_text(encoding='utf-8'))
             if REQUIRED_FIELDS.issubset(data.keys()):
                 inputs.append(f)
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -105,12 +117,12 @@ def extract_flat(result: dict) -> dict:
 
 
 def save_json(path: Path, data: dict):
-    with open(path, 'w') as f:
-        json.dump(data, f, indent=2)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2, default=_json_default)
 
 
 def main():
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('.')
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent
     timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
     inputs = discover_inputs(folder)

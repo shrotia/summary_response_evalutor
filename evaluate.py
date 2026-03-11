@@ -942,7 +942,7 @@ def evaluate(input_path: str) -> dict:
       - BLEURT checkpoint (~1GB, optional)
       - NLI model (~500MB)
     """
-    with open(input_path) as f:
+    with open(input_path, encoding='utf-8') as f:
         data = json.load(f)
 
     summary_raw = data['summary']
